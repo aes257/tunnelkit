@@ -579,6 +579,9 @@ extension OpenVPNAdapter: OpenVPNSessionDelegate {
             if #available(macOS 10.14, iOS 12.0, *) {
                 log.debug("Setting up path monitor")
                 let pathMonitor = NWPathMonitor()
+                pathMonitor.pathUpdateHandler = { path in
+                    log.info("Network change detected with \(path.status) route and interface order \(path.availableInterfaces)")
+                }
                 pathMonitor.start(queue: self.tunnelQueue)
                 self.pathMonitor = pathMonitor
             }
