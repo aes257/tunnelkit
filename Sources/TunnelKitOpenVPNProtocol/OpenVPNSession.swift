@@ -127,7 +127,7 @@ public class OpenVPNSession: Session {
     
     private var isRenegotiating: Bool
     
-    public var isPaused = false
+    public private(set) var isPaused = false
     
     private var negotiationKey: OpenVPN.SessionKey {
         guard let key = keys[negotiationKeyIdx] else {
@@ -355,6 +355,22 @@ public class OpenVPNSession: Session {
         let fm = FileManager.default
         for url in [caURL] {
             try? fm.removeItem(at: url)
+        }
+    }
+
+    public func pause() {
+        self.isPaused = true
+    }
+
+    public func unpause() {
+        self.isPaused = false
+        if let ca = configuration.ca {
+            // cache CA locally (mandatory for OpenSSL)
+            do {
+                try ca.pem.write(to: caURL, atomically: true, encoding: .ascii)
+            } catch {
+                log.error("Error writing CA certficates to disk: \(error)")
+            }
         }
     }
 
@@ -1356,6 +1372,7 @@ public class OpenVPNSession: Session {
 
     private func deferStop(_ method: StopMethod, _ error: Error?) {
         log.info("Stop method: \(method); Error: \(error?.localizedDescription ?? "None")")
+        log.info("  isStopping=\(isStopping); isPaused=\(isPaused)")
         guard !isStopping else {
             return
         }

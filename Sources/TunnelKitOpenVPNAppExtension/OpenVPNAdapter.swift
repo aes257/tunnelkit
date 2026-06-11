@@ -246,7 +246,7 @@ public class OpenVPNAdapter {
             log.debug("Shutting down socket")
             session?.sendExitNotificationIfApplicable(completion: nil)
             self.isPaused = true
-            self.session?.isPaused = true
+            self.session?.pause()
             socket.shutdown()
             pendingPauseHandler = completionHandler
         } else {
@@ -258,7 +258,7 @@ public class OpenVPNAdapter {
 
     public func resume() {
         self.isPaused = false
-        self.session?.isPaused = false
+        self.session?.unpause()
         self.connectTunnel()
     }
 }
