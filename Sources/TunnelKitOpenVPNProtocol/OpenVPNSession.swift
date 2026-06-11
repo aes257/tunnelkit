@@ -271,7 +271,7 @@ public class OpenVPNSession: Session {
         isStopping = false
         stopError = nil
 
-        log.debug("Rebinding VPN session to a new link")
+        log.info("Rebinding VPN session to a new link")
         self.link = link
         loopLink()
     }
@@ -310,7 +310,7 @@ public class OpenVPNSession: Session {
             log.warning("Ignore stop request for retry, already stopping!")
             return
         }
-        log.debug("Initiating retry")
+        log.info("Initiating retry")
         deferStop(.retry, error)
     }
     
@@ -319,7 +319,7 @@ public class OpenVPNSession: Session {
             log.warning("Ignore stop request for reconnect, already stopping!")
             return
         }
-        log.debug("Initiating reconnect")
+        log.info("Initiating reconnect")
         deferStop(.reconnect, error)
     }
     
@@ -646,7 +646,7 @@ public class OpenVPNSession: Session {
     
     // Ruby: hard_reset
     private func hardReset() {
-        log.debug("Send hard reset")
+        log.info("Send hard reset")
 
         resetControlChannel(forNewSession: true)
         continuatedPushReplyMessage = nil
@@ -695,9 +695,9 @@ public class OpenVPNSession: Session {
             return
         }
         if isServerInitiated {
-            log.debug("Handle soft reset")
+            log.info("Handle soft reset")
         } else {
-            log.debug("Send soft reset")
+            log.info("Send soft reset")
         }
         
         resetControlChannel(forNewSession: false)
@@ -998,7 +998,7 @@ public class OpenVPNSession: Session {
         
         // disconnect on remote server restart (--explicit-exit-notify)
         guard !message.hasPrefix("RESTART") else {
-            log.debug("Disconnecting due to server shutdown")
+            log.info("Disconnecting due to server shutdown")
             log.info("Initiating shutdown")
             deferStop(.retry, OpenVPNError.serverShutdown)
             return
@@ -1224,7 +1224,7 @@ public class OpenVPNSession: Session {
                 deferStop(.retry, e)
                 return
             }
-            log.debug("Initiating reconnect")
+            log.info("Initiating reconnect")
             deferStop(.reconnect, e)
         }
     }
@@ -1256,7 +1256,7 @@ public class OpenVPNSession: Session {
                 }
                 if let error = error {
                     if let posixError = error as? POSIXError, posixError.code == POSIXErrorCode.ENOBUFS {
-                        log.debug("Data: Encountered ENOBUFS while sending. Will retry after 1 second.")
+                        log.info("Data: Encountered ENOBUFS while sending. Will retry after 1 second.")
                         self.isWaitingForSendBufferSpace = true
                         self.queue.asyncAfter(deadline: .now() + .milliseconds(1000)) {
                             self.isWaitingForSendBufferSpace = false
@@ -1279,7 +1279,7 @@ public class OpenVPNSession: Session {
                 deferStop(.retry, e)
                 return
             }
-            log.debug("Initiating reconnect")
+            log.info("Initiating reconnect")
             deferStop(.reconnect, e)
         }
     }

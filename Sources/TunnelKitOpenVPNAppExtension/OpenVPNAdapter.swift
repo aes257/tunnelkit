@@ -146,7 +146,7 @@ public class OpenVPNAdapter {
 
     private var reasserting: Bool  = false {
         didSet {
-            log.debug("Reasserting flag \(reasserting ? "set" : "cleared")")
+            log.info("Reasserting flag \(reasserting ? "set" : "cleared")")
             self.packetTunnelProvider?.reasserting = reasserting
         }
     }
@@ -243,7 +243,7 @@ public class OpenVPNAdapter {
 
     public func pause(completionHandler: @escaping () -> Void) {
         if let socket = socket, !socket.isShutdown {
-            log.debug("Shutting down socket")
+            log.info("Shutting down socket")
             session?.sendExitNotificationIfApplicable(completion: nil)
             self.isPaused = true
             self.session?.pause()
@@ -283,13 +283,13 @@ private extension OpenVPNAdapter {
 
         // reuse upgraded socket
         if let upgradedSocket = upgradedSocket, !upgradedSocket.isShutdown {
-            log.debug("Socket follows a path upgrade")
+            log.info("Socket follows a path upgrade")
             connectTunnel(via: upgradedSocket)
             return
         }
 
         guard let packetTunnelProvider = self.packetTunnelProvider else {
-            log.debug("Missing packet tunnel provider")
+            log.info("Missing packet tunnel provider")
             return
         }
 
@@ -313,7 +313,7 @@ private extension OpenVPNAdapter {
 
     private func connectTunnel(via socket: GenericSocket) {
         log.info("Will connect to \(socket)")
-        log.debug("Socket type is \(type(of: socket))")
+        log.info("Socket type is \(type(of: socket))")
         self.socket = socket
         self.socket?.delegate = self
         self.socket?.observe(queue: tunnelQueue, activeTimeout: socketTimeout)
@@ -389,7 +389,7 @@ extension OpenVPNAdapter: GenericSocketDelegate {
     // MARK: GenericSocketDelegate (tunnel queue)
 
     public func socketDidTimeout(_ socket: GenericSocket) {
-        log.debug("Socket timed out waiting for activity, cancelling...")
+        log.info("Socket timed out waiting for activity, cancelling...")
         shouldReconnect = true
         socket.shutdown()
 
@@ -441,7 +441,7 @@ extension OpenVPNAdapter: GenericSocketDelegate {
         if let pendingPauseHandler = self.pendingPauseHandler {
             // If we shutdown the tunnel because of shutdownTunnelWithoutExitingProcess,
             // just call the completion handler. Don't exit the process.
-            log.debug("Calling pending shutdown handler")
+            log.info("Calling pending shutdown handler")
             self.pendingPauseHandler = nil
             pendingPauseHandler()
             return
@@ -451,7 +451,7 @@ extension OpenVPNAdapter: GenericSocketDelegate {
         if didTimeoutNegotiation {
             guard tryNextEndpoint() else {
                 // If there are no more endpoints, cancel the tunnel
-                log.debug("Disposing tunnel")
+                log.info("Disposing tunnel")
                 disposeTunnel(error: shutdownError)
                 return
             }
@@ -459,7 +459,7 @@ extension OpenVPNAdapter: GenericSocketDelegate {
 
         // reconnect?
         if shouldReconnect && !isPaused {
-            log.debug("Disconnection is recoverable, tunnel will reconnect in \(reconnectionDelay) milliseconds...")
+            log.info("Disconnection is recoverable, tunnel will reconnect in \(reconnectionDelay) milliseconds...")
             tunnelQueue.schedule(after: .milliseconds(reconnectionDelay)) {
 
                 // give up if shouldReconnect cleared in the meantime
@@ -469,7 +469,7 @@ extension OpenVPNAdapter: GenericSocketDelegate {
                     return
                 }
 
-                log.debug("Tunnel is about to reconnect...")
+                log.info("Tunnel is about to reconnect...")
                 self.reasserting = true
                 self.connectTunnel(upgradedSocket: upgradedSocket)
             }
@@ -479,29 +479,29 @@ extension OpenVPNAdapter: GenericSocketDelegate {
         let isAuthFailure = (shutdownError as? OpenVPNError == .authenticationFailure)
         if isAuthFailure && !shouldReconnect {
             if let authFailShutdownHandler = self.authFailShutdownHandler {
-                log.debug("Calling authFailShutdownHandler")
+                log.info("Calling authFailShutdownHandler")
                 authFailShutdownHandler()
                 return
             }
         }
 
         // shut down
-        log.debug("Disposing tunnel")
+        log.info("Disposing tunnel")
         disposeTunnel(error: shutdownError)
     }
 
     public func socketHasBetterPath(_ socket: GenericSocket) {
         if #available(macOS 10.14, iOS 12.0, *) {
             if let pathMonitor = self.pathMonitor as? NWPathMonitor {
-                log.debug("Socket has better path. Path status: \(pathMonitor.currentPath.status). Interfaces: \(pathMonitor.currentPath.availableInterfaces)")
+                log.info("Socket has better path. Path status: \(pathMonitor.currentPath.status). Interfaces: \(pathMonitor.currentPath.availableInterfaces)")
                 if pathMonitor.currentPath.isValid {
-                    log.debug("Path computed to be valid")
+                    log.info("Path computed to be valid")
                 } else {
-                    log.debug("Path computed to be invalid -- possibly spurious better path call")
+                    log.info("Path computed to be invalid -- possibly spurious better path call")
                 }
             }
         }
-        log.debug("Stopping tunnel due to a new better path")
+        log.info("Stopping tunnel due to a new better path")
         logCurrentSSID()
         session?.reconnect(error: OpenVPNProviderError.networkChanged)
     }
@@ -570,14 +570,14 @@ extension OpenVPNAdapter: OpenVPNSessionDelegate {
             log.info("Tunnel interface is now UP")
 
             guard let packetTunnelProvider = self.packetTunnelProvider else {
-                log.debug("Missing packet tunnel provider")
+                log.info("Missing packet tunnel provider")
                 return
             }
 
             session.setTunnel(tunnel: NETunnelInterface(impl: packetTunnelProvider.packetFlow))
 
             if #available(macOS 10.14, iOS 12.0, *) {
-                log.debug("Setting up path monitor")
+                log.info("Setting up path monitor")
                 let pathMonitor = NWPathMonitor()
                 pathMonitor.pathUpdateHandler = { path in
                     log.info("Network change detected with \(path.status) route and interface order \(path.availableInterfaces)")
@@ -872,10 +872,10 @@ extension OpenVPNAdapter {
 
     private func flushLog() {
         if let flushLogHandler = self.flushLogHandler {
-            log.debug("Flushing log...")
+            log.info("Flushing log...")
             flushLogHandler()
         } else {
-            log.debug("No flush log handler is set")
+            log.info("No flush log handler is set")
         }
     }
 
