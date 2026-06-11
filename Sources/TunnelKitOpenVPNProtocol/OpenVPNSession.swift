@@ -128,6 +128,7 @@ public class OpenVPNSession: Session {
     private var isRenegotiating: Bool
     
     public private(set) var isPaused = false
+    private var isJustUnpaused = false
     
     private var negotiationKey: OpenVPN.SessionKey {
         guard let key = keys[negotiationKeyIdx] else {
@@ -364,6 +365,7 @@ public class OpenVPNSession: Session {
 
     public func unpause() {
         self.isPaused = false
+        self.isJustUnpaused = true
         if let ca = configuration.ca {
             // cache CA locally (mandatory for OpenSSL)
             do {
@@ -1372,14 +1374,16 @@ public class OpenVPNSession: Session {
 
     private func deferStop(_ method: StopMethod, _ error: Error?) {
         log.info("Stop method: \(method); Error: \(error?.localizedDescription ?? "None")")
-        log.info("  isStopping=\(isStopping); isPaused=\(isPaused)")
+        log.info("  isStopping=\(isStopping); isPaused=\(isPaused); isJustUnpaused=\(isJustUnpaused)")
         guard !isStopping else {
             return
         }
         isStopping = true
 
+        let overriddenMethod = (isJustUnpaused ? .reconnect : method)
+        isJustUnpaused = false
         sendExitNotificationIfApplicable { [weak self] _ in
-            switch method {
+            switch overriddenMethod {
             case .shutdown:
                 self?.doShutdown(error: error)
                 self?.cleanupCache()
