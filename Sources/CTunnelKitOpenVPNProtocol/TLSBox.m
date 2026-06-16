@@ -159,12 +159,17 @@ static BIO *create_BIO_from_PEM(NSString *pem) {
     char *decKeyBytes = malloc(decLength + 1);
     if (BIO_read(output, decKeyBytes, decLength) < 0) {
         BIO_free(output);
+        free(decKeyBytes);
         return NULL;
     }
     BIO_free(output);
     
     decKeyBytes[decLength] = '\0';
-    return [NSString stringWithCString:decKeyBytes encoding:NSASCIIStringEncoding];
+
+    NSString *result = [NSString stringWithCString:decKeyBytes encoding:NSASCIIStringEncoding];
+    OPENSSL_cleanse(decKeyBytes, decLength + 1);  // or bzero
+    free(decKeyBytes);
+    return result;
 }
 
 - (instancetype)init
