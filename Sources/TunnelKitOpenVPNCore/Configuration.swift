@@ -355,9 +355,9 @@ extension OpenVPN {
     /// The immutable configuration for `OpenVPNSession`.
     public struct Configuration: Codable, Equatable {
         struct Fallback {
-            static let cipher: Cipher = .aes128cbc
+            static let cipher: Cipher = .aes128gcm
             
-            static let digest: Digest = .sha1
+            static let digest: Digest = .sha256
             
             static let compressionFraming: CompressionFraming = .disabled
             
