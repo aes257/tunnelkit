@@ -99,7 +99,7 @@ void MSSFix(uint8_t *data, NSInteger data_len)
         tcp_opt_t *o = (tcp_opt_t *)&opts[i];
 
         /* XXX Prevent buffer overread */
-        if ((void *)(o + sizeof(tcp_opt_t)) > (void *)(data + data_len)) {
+        if ((void *)(((uint8_t *)o) + sizeof(tcp_opt_t)) > (void *)(data + data_len)) {
             return;
         }
 
