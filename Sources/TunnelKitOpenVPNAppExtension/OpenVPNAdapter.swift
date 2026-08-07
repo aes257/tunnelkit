@@ -62,6 +62,13 @@ public protocol OpenVPNAdapterDelegate: AnyObject {
     func sessionDidStop(error: Error?)
 }
 
+private enum State {
+    case stopped
+    case starting(configuration: OpenVPN.ProviderConfiguration, completionHandler: (Error?) -> Void)
+    case started(session: OpenVPNSession)
+    case temporaryShutdown
+}
+
 public class OpenVPNAdapter {
 
     /// Packet tunnel provider.
@@ -152,7 +159,9 @@ public class OpenVPNAdapter {
     }
     
     public var isPaused = false
-    
+
+    private var state: State = .stopped
+
     // MARK: NWPathMonitor usage
 
     private var pathMonitor: AnyObject?
