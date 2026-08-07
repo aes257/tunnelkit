@@ -287,15 +287,8 @@ extension OpenVPNAdapter {
 private extension OpenVPNAdapter {
     // MARK: Connection (tunnel queue)
 
-    private func connectTunnel(upgradedSocket: GenericSocket? = nil) {
+    private func connectTunnel() {
         log.info("Creating link session")
-
-        // reuse upgraded socket
-        if let upgradedSocket = upgradedSocket, !upgradedSocket.isShutdown {
-            log.info("Socket follows a path upgrade")
-            connectTunnel(via: upgradedSocket)
-            return
-        }
 
         guard let packetTunnelProvider = self.packetTunnelProvider else {
             log.info("Missing packet tunnel provider")
@@ -480,7 +473,7 @@ extension OpenVPNAdapter: GenericSocketDelegate {
 
                 log.info("Tunnel is about to reconnect...")
                 self.reasserting = true
-                self.connectTunnel(upgradedSocket: upgradedSocket)
+                self.connectTunnel()
             }
             return
         }
