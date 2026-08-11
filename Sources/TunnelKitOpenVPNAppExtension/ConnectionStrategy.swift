@@ -144,19 +144,23 @@ class ConnectionStrategy {
         }()
         guard let host = host else { return nil }
         let port = Network.NWEndpoint.Port(integerLiteral: endpoint.proto.port)
-        let parameters: Network.NWParameters = {
+        let (parameters, transportProtocol): (Network.NWParameters, ConnectionSocket.TransportProtocol) = {
             switch (endpoint.proto.socketType) {
                 case .udp, .udp4, .udp6:
-                    return .udp
+                    return (.udp, .udp)
                 case .tcp, .tcp4, .tcp6:
-                    return .tcp
+                    return (.tcp, .tcp)
             }
         }()
-        return ConnectionSocket(impl: NWConnection(host: host, port: port, using: parameters))
+        return ConnectionSocket(impl: NWConnection(host: host, port: port, using: parameters), transportProtocol: transportProtocol)
     }
 }
 
 public class ConnectionSocket: GenericSocket {
+    public enum TransportProtocol {
+        case udp
+        case tcp
+    }
     public var remoteAddress: String? {
         switch impl.endpoint {
             case .hostPort(host: let host, port: let port):
@@ -178,8 +182,11 @@ public class ConnectionSocket: GenericSocket {
     public var hasBetterPath: Bool = false
 
     private let impl: NWConnection
-    public init(impl: NWConnection) {
+    private let transportProtocol: TransportProtocol
+
+    public init(impl: NWConnection, transportProtocol: TransportProtocol) {
         self.impl = impl
+        self.transportProtocol = transportProtocol
     }
 
     public func observe(queue: DispatchQueue, activeTimeout: Int) {
@@ -218,5 +225,16 @@ public class ConnectionSocket: GenericSocket {
     public func shutdown() {
         impl.cancel()
         isShutdown = true
+    }
+}
+
+extension ConnectionSocket: LinkProducer {
+    public func link(xorMask: UInt8?) -> LinkInterface {
+        switch self.transportProtocol {
+            case .tcp:
+                return NETCPLink(impl: impl, maxPacketSize: nil, xorMask: xorMask)
+            case .udp:
+                return NEUDPLink(impl: impl, maxDatagrams: nil, xorMask: xorMask)
+        }
     }
 }

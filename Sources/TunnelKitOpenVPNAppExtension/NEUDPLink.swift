@@ -29,13 +29,13 @@ import TunnelKitCore
 import TunnelKitAppExtension
 
 class NEUDPLink: LinkInterface {
-    private let impl: NWUDPSession
+    private let impl: NWConnection
     
     private let maxDatagrams: Int
     
     let xorMask: UInt8
     
-    init(impl: NWUDPSession, maxDatagrams: Int? = nil, xorMask: UInt8?) {
+    init(impl: NWConnection, maxDatagrams: Int? = nil, xorMask: UInt8?) {
         self.impl = impl
         self.maxDatagrams = maxDatagrams ?? 200
         self.xorMask = xorMask ?? 0
@@ -46,7 +46,16 @@ class NEUDPLink: LinkInterface {
     let isReliable: Bool = false
     
     var remoteAddress: String? {
-        return (impl.resolvedEndpoint as? NWHostEndpoint)?.hostname
+        switch impl.endpoint {
+            case .hostPort(host: let host, port: let port):
+                switch host {
+                    case .ipv4(let address): return "\(address)"
+                    case .ipv6(let address): return "\(address)"
+                    default: return nil
+                }
+            @unknown default:
+                return nil
+        }
     }
     
     var packetBufferSize: Int {
@@ -54,24 +63,25 @@ class NEUDPLink: LinkInterface {
     }
     
     func setReadHandler(queue: DispatchQueue, _ handler: @escaping ([Data]?, Error?) -> Void) {
-        
-        // WARNING: runs in Network.framework queue
-        impl.setReadHandler({ [weak self] packets, error in
+        loopReadPackets(queue, handler)
+    }
+
+    private func loopReadPackets(_ queue: DispatchQueue, _ handler: @escaping ([Data]?, Error?) -> Void) {
+        impl.receiveMessage { [weak self] (packet, context, isComplete, error) in
             guard let self = self else {
                 return
             }
-            var packetsToUse: [Data]?
-            if let packets = packets, self.xorMask != 0 {
-                packetsToUse = packets.map { packet in
-                    Data(bytes: packet.map { $0 ^ self.xorMask }, count: packet.count)
-                }
+            guard (error == nil), let packet = packet else {
+                handler(nil, error)
+                return
+            }
+            if self.xorMask != 0 {
+                handler([Data(bytes: packet.map { $0 ^ self.xorMask }, count: packet.count)], nil)
             } else {
-                packetsToUse = packets
+                handler([packet], nil)
             }
-            queue.sync {
-                handler(packetsToUse, error)
-            }
-        }, maxDatagrams: maxDatagrams)
+            self.loopReadPackets(queue, handler)
+        }
     }
     
     func writePacket(_ packet: Data, completionHandler: ((Error?) -> Void)?) {
@@ -81,9 +91,7 @@ class NEUDPLink: LinkInterface {
         } else {
             dataToUse = packet
         }
-        impl.writeDatagram(dataToUse) { error in
-            completionHandler?(error)
-        }
+        impl.send(content: dataToUse, completion: .contentProcessed({ completionHandler?($0) }))
     }
     
     func writePackets(_ packets: [Data], completionHandler: ((Error?) -> Void)?) {
@@ -95,14 +103,10 @@ class NEUDPLink: LinkInterface {
         } else {
             packetsToUse = packets
         }
-        impl.writeMultipleDatagrams(packetsToUse) { error in
-            completionHandler?(error)
+        impl.batch {
+            for packet in packetsToUse {
+                impl.send(content: packet, isComplete: true, completion: .contentProcessed({ completionHandler?($0) }))
+            }
         }
-    }
-}
-
-extension NEUDPSocket: LinkProducer {
-    public func link(xorMask: UInt8?) -> LinkInterface {
-        return NEUDPLink(impl: impl, maxDatagrams: nil, xorMask: xorMask)
     }
 }

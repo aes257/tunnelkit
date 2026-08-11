@@ -30,13 +30,13 @@ import TunnelKitAppExtension
 import CTunnelKitOpenVPNProtocol
 
 class NETCPLink: LinkInterface {
-    private let impl: NWTCPConnection
+    private let impl: NWConnection
     
     private let maxPacketSize: Int
     
     let xorMask: UInt8
     
-    init(impl: NWTCPConnection, maxPacketSize: Int? = nil, xorMask: UInt8?) {
+    init(impl: NWConnection, maxPacketSize: Int? = nil, xorMask: UInt8?) {
         self.impl = impl
         self.maxPacketSize = maxPacketSize ?? (512 * 1024)
         self.xorMask = xorMask ?? 0
@@ -47,7 +47,16 @@ class NETCPLink: LinkInterface {
     let isReliable: Bool = true
     
     var remoteAddress: String? {
-        return (impl.remoteAddress as? NWHostEndpoint)?.hostname
+        switch impl.endpoint {
+            case .hostPort(host: let host, port: let port):
+                switch host {
+                    case .ipv4(let address): return "\(address)"
+                    case .ipv6(let address): return "\(address)"
+                    default: return nil
+                }
+            @unknown default:
+                return nil
+        }
     }
     
     var packetBufferSize: Int {
@@ -59,47 +68,31 @@ class NETCPLink: LinkInterface {
     }
     
     private func loopReadPackets(_ queue: DispatchQueue, _ buffer: Data, _ handler: @escaping ([Data]?, Error?) -> Void) {
-        
-        // WARNING: runs in Network.framework queue
-        impl.readMinimumLength(2, maximumLength: packetBufferSize) { [weak self] (data, error) in
+        impl.receive(minimumIncompleteLength: 2, maximumLength: packetBufferSize) { [weak self] (data, context, isComplete, error) in
             guard let self = self else {
                 return
             }
-            queue.sync {
-                guard (error == nil), let data = data else {
-                    handler(nil, error)
-                    return
-                }
-                
-                var newBuffer = buffer
-                newBuffer.append(contentsOf: data)
-                var until = 0
-                let packets = PacketStream.packets(fromStream: newBuffer, until: &until, xorMask: self.xorMask)
-                newBuffer = newBuffer.subdata(in: until..<newBuffer.count)
-                self.loopReadPackets(queue, newBuffer, handler)
-                
-                handler(packets, nil)
+            guard (error == nil), let data = data else {
+                handler(nil, error)
+                return
             }
+            var newBuffer = buffer
+            newBuffer.append(contentsOf: data)
+            var until = 0
+            let packets = PacketStream.packets(fromStream: newBuffer, until: &until, xorMask: self.xorMask)
+            newBuffer = newBuffer.subdata(in: until..<newBuffer.count)
+            handler(packets, nil)
+            self.loopReadPackets(queue, newBuffer, handler)
         }
     }
     
     func writePacket(_ packet: Data, completionHandler: ((Error?) -> Void)?) {
         let stream = PacketStream.stream(fromPacket: packet, xorMask: xorMask)
-        impl.write(stream) { (error) in
-            completionHandler?(error)
-        }
+        impl.send(content: stream, completion: .contentProcessed({ completionHandler?($0) }))
     }
     
     func writePackets(_ packets: [Data], completionHandler: ((Error?) -> Void)?) {
         let stream = PacketStream.stream(fromPackets: packets, xorMask: xorMask)
-        impl.write(stream) { (error) in
-            completionHandler?(error)
-        }
-    }
-}
-
-extension NETCPSocket: LinkProducer {
-    public func link(xorMask: UInt8?) -> LinkInterface {
-        return NETCPLink(impl: impl, maxPacketSize: nil, xorMask: xorMask)
+        impl.send(content: stream, completion: .contentProcessed({ completionHandler?($0) }))
     }
 }

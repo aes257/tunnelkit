@@ -40,7 +40,6 @@ import TunnelKitCore
 import TunnelKitOpenVPNCore
 import CTunnelKitCore
 import CTunnelKitOpenVPNProtocol
-
 private let log = SwiftyBeaver.self
 
 /// Observes major events notified by a `OpenVPNSession`.
@@ -1112,17 +1111,15 @@ public class OpenVPNSession: Session {
         // WARNING: runs in Network.framework queue
         let writeLink = link
         link?.writePackets(rawList) { [weak self] (error) in
-            self?.queue.sync {
-                guard self?.link === writeLink else {
-                    log.warning("Ignoring write from outdated LINK")
-                    return
-                }
-                if let error = error {
-                    log.error("Failed LINK write during control flush: \(error)")
-                    log.info("Initiating shutdown")
-                    self?.deferStop(.retry, OpenVPNError.failedLinkWrite)
-                    return
-                }
+            guard self?.link === writeLink else {
+                log.warning("Ignoring write from outdated LINK")
+                return
+            }
+            if let error = error {
+                log.error("Failed LINK write during control flush: \(error)")
+                log.info("Initiating shutdown")
+                self?.deferStop(.retry, OpenVPNError.failedLinkWrite)
+                return
             }
         }
     }
@@ -1309,19 +1306,17 @@ public class OpenVPNSession: Session {
         // WARNING: runs in Network.framework queue
         let writeLink = link
         link?.writePacket(raw) { [weak self] (error) in
-            self?.queue.sync {
-                guard self?.link === writeLink else {
-                    log.warning("Ignoring write from outdated LINK")
-                    return
-                }
-                if let error = error {
-                    log.error("Failed LINK write during send ack for packetId \(controlPacket.packetId): \(error)")
-                    log.info("Initiating shutdown")
-                    self?.deferStop(.retry, OpenVPNError.failedLinkWrite)
-                    return
-                }
-                log.debug("Ack successfully written to LINK for packetId \(controlPacket.packetId)")
+            guard self?.link === writeLink else {
+                log.warning("Ignoring write from outdated LINK")
+                return
             }
+            if let error = error {
+                log.error("Failed LINK write during send ack for packetId \(controlPacket.packetId): \(error)")
+                log.info("Initiating shutdown")
+                self?.deferStop(.retry, OpenVPNError.failedLinkWrite)
+                return
+            }
+            log.debug("Ack successfully written to LINK for packetId \(controlPacket.packetId)")
         }
     }
     
@@ -1361,9 +1356,7 @@ public class OpenVPNSession: Session {
             link.writePackets(packets) { [weak self] (error) in
                 log.info("Done writing packets for exit notification (Error: \(error?.localizedDescription ?? "None"))")
                 if let completion = completion {
-                    self?.queue.sync {
-                        completion(true)
-                    }
+                    completion(true)
                 }
             }
         } catch {
