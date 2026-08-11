@@ -105,7 +105,11 @@ class ConnectionStrategy {
         }
         if remote.isResolved, let endpoint = remote.currentEndpoint {
             log.debug("Pick current endpoint: \(endpoint.maskedDescription)")
-            let socket = provider.createSocket(to: endpoint)
+            guard let socket = self.createSocket(to: endpoint) else {
+                log.error("createSocket() to endpoint '\(endpoint.maskedDescription)' failed (already resolved)")
+                completionHandler(.failure(.dnsFailure))
+                return
+            }
             completionHandler(.success(socket))
             return
         }
@@ -120,23 +124,99 @@ class ConnectionStrategy {
                 return
             }
             log.debug("Pick current endpoint: \(endpoint.maskedDescription)")
-            let socket = provider.createSocket(to: endpoint)
+            guard let socket = self.createSocket(to: endpoint) else {
+                log.error("createSocket() to endpoint '\(endpoint.maskedDescription)' failed")
+                completionHandler(.failure(.dnsFailure))
+                return
+            }
             completionHandler(.success(socket))
         }
     }
+
+    func createSocket(to endpoint: Endpoint) -> GenericSocket? {
+        let host: Network.NWEndpoint.Host? = {
+            if let ipv4Address = IPv4Address(endpoint.address) {
+                return .ipv4(ipv4Address)
+            } else if let ipv6Address = IPv6Address(endpoint.address) {
+                return .ipv6(ipv6Address)
+            }
+            return nil
+        }()
+        guard let host = host else { return nil }
+        let port = Network.NWEndpoint.Port(integerLiteral: endpoint.proto.port)
+        let parameters: Network.NWParameters = {
+            switch (endpoint.proto.socketType) {
+                case .udp, .udp4, .udp6:
+                    return .udp
+                case .tcp, .tcp4, .tcp6:
+                    return .tcp
+            }
+        }()
+        return ConnectionSocket(impl: NWConnection(host: host, port: port, using: parameters))
+    }
 }
 
-private extension NEProvider {
-    func createSocket(to endpoint: Endpoint) -> GenericSocket {
-        let ep = NWHostEndpoint(hostname: endpoint.address, port: "\(endpoint.proto.port)")
-        switch endpoint.proto.socketType {
-        case .udp, .udp4, .udp6:
-            let impl = createUDPSession(to: ep, from: nil)
-            return NEUDPSocket(impl: impl)
-            
-        case .tcp, .tcp4, .tcp6:
-            let impl = createTCPConnection(to: ep, enableTLS: false, tlsParameters: nil, delegate: nil)
-            return NETCPSocket(impl: impl)
+public class ConnectionSocket: GenericSocket {
+    public var remoteAddress: String? {
+        switch impl.endpoint {
+            case .hostPort(host: let host, port: let port):
+                switch host {
+                    case .ipv4(let address): return "\(address)"
+                    case .ipv6(let address): return "\(address)"
+                    default: return nil
+                }
+            @unknown default:
+                return nil
         }
+    }
+
+    public private(set) var isShutdown: Bool = false
+    public private(set) var isActive: Bool = false
+
+    public var delegate: GenericSocketDelegate?
+    private weak var queue: DispatchQueue?
+    public var hasBetterPath: Bool = false
+
+    private let impl: NWConnection
+    public init(impl: NWConnection) {
+        self.impl = impl
+    }
+
+    public func observe(queue: DispatchQueue, activeTimeout: Int) {
+        self.queue = queue
+        queue.schedule(after: .milliseconds(activeTimeout)) { [weak self] in
+            guard let _self = self else {
+                return
+            }
+            if !_self.isActive && !_self.isShutdown {
+                _self.delegate?.socketDidTimeout(_self)
+            }
+        }
+        impl.stateUpdateHandler = { state in
+            switch state {
+                case .ready:
+                    self.isActive = true
+                    self.delegate?.socketDidBecomeActive(self)
+                case .failed(let error):
+                    self.delegate?.socket(self, didShutdownWithFailure: true)
+                case .cancelled:
+                    self.delegate?.socket(self, didShutdownWithFailure: false)
+                @unknown default:
+                    return
+            }
+        }
+        impl.start(queue: queue)
+    }
+
+    public func unobserve() {
+    }
+
+    public func upgraded() -> (any GenericSocket)? {
+        nil
+    }
+
+    public func shutdown() {
+        impl.cancel()
+        isShutdown = true
     }
 }

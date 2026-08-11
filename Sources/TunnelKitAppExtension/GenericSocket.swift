@@ -77,17 +77,10 @@ public protocol GenericSocket {
     /// The optional delegate for events.
     var delegate: GenericSocketDelegate? { get set }
 
-    /**
-     Observes socket events.
-
-     - Parameter queue: The queue to observe events in.
-     - Parameter activeTimeout: The timeout in milliseconds for socket activity.
-     **/
+    /// Starts the connection
     func observe(queue: DispatchQueue, activeTimeout: Int)
 
-    /**
-     Stops observing socket events.
-     **/
+    /// To be removed
     func unobserve()
 
     /**
@@ -95,10 +88,6 @@ public protocol GenericSocket {
      **/
     func shutdown()
     
-    /**
-     Returns an upgraded socket if available (e.g. when a better path exists).
- 
-     - Returns: An upgraded socket if any.
-     **/
+    /// To be removed
     func upgraded() -> GenericSocket?
 }
