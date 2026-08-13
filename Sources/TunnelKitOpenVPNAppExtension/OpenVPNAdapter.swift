@@ -318,7 +318,7 @@ private extension OpenVPNAdapter {
         log.info("Socket type is \(type(of: socket))")
         self.socket = socket
         self.socket?.delegate = self
-        self.socket?.observe(queue: tunnelQueue, activeTimeout: socketTimeout)
+        self.socket?.start(queue: tunnelQueue, activeTimeout: socketTimeout)
     }
 
     private func finishTunnelDisconnection(error: Error?) {
@@ -327,7 +327,6 @@ private extension OpenVPNAdapter {
         }
 
         socket?.delegate = nil
-        socket?.unobserve()
         socket = nil
 
         if let error = error {
@@ -423,7 +422,6 @@ extension OpenVPNAdapter: GenericSocketDelegate {
 
         var shutdownError: Error?
         let didTimeoutNegotiation: Bool
-        var upgradedSocket: GenericSocket?
 
         // look for error causing shutdown
         shutdownError = session.stopError
@@ -431,11 +429,6 @@ extension OpenVPNAdapter: GenericSocketDelegate {
             shutdownError = OpenVPNProviderError.linkError
         }
         didTimeoutNegotiation = (shutdownError as? OpenVPNError == .negotiationTimeout)
-
-        // only try upgrade on network errors
-        if shutdownError as? OpenVPNError == nil {
-            upgradedSocket = socket.upgraded()
-        }
 
         // clean up
         finishTunnelDisconnection(error: shutdownError)

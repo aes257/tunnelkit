@@ -78,16 +78,10 @@ public protocol GenericSocket {
     var delegate: GenericSocketDelegate? { get set }
 
     /// Starts the connection
-    func observe(queue: DispatchQueue, activeTimeout: Int)
-
-    /// To be removed
-    func unobserve()
+    func start(queue: DispatchQueue, activeTimeout: Int)
 
     /**
      Shuts down the socket
      **/
     func shutdown()
-    
-    /// To be removed
-    func upgraded() -> GenericSocket?
 }

@@ -189,7 +189,7 @@ public class ConnectionSocket: GenericSocket {
         self.transportProtocol = transportProtocol
     }
 
-    public func observe(queue: DispatchQueue, activeTimeout: Int) {
+    public func start(queue: DispatchQueue, activeTimeout: Int) {
         self.queue = queue
         queue.schedule(after: .milliseconds(activeTimeout)) { [weak self] in
             guard let _self = self else {
@@ -213,13 +213,6 @@ public class ConnectionSocket: GenericSocket {
             }
         }
         impl.start(queue: queue)
-    }
-
-    public func unobserve() {
-    }
-
-    public func upgraded() -> (any GenericSocket)? {
-        nil
     }
 
     public func shutdown() {
