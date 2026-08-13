@@ -396,7 +396,7 @@ extension OpenVPNAdapter: GenericSocketDelegate {
         socket.shutdown()
 
         // fallback: TCP connection timeout suggests falling back
-        if let _ = socket as? NETCPSocket {
+        if let connectionSocket = socket as? ConnectionSocket, connectionSocket.transportProtocol == .tcp {
             guard tryNextEndpoint() else {
                 // disposeTunnel
                 return

@@ -182,7 +182,7 @@ public class ConnectionSocket: GenericSocket {
     public var hasBetterPath: Bool = false
 
     private let impl: NWConnection
-    private let transportProtocol: TransportProtocol
+    public let transportProtocol: TransportProtocol
 
     public init(impl: NWConnection, transportProtocol: TransportProtocol) {
         self.impl = impl
