@@ -212,6 +212,13 @@ public class ConnectionSocket: GenericSocket {
                     return
             }
         }
+        impl.betterPathUpdateHandler = { [weak self] newHasBetterPath in
+            if newHasBetterPath {
+                if let self = self {
+                    self.delegate?.socketHasBetterPath(self)
+                }
+            }
+        }
         impl.start(queue: queue)
     }
 
