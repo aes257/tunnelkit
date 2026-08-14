@@ -42,25 +42,7 @@ public protocol Session {
      
      - Returns: `true` if supports link rebinding.
      */
-    func canRebindLink() -> Bool
-    
-    /**
-     Rebinds the session to a new link if supported.
-     
-     - Precondition: `link` is an active network interface.
-     - Postcondition: The VPN session is active.
-     - Parameter link: The `LinkInterface` on which to establish the VPN session.
-     - Seealso: `canRebindLink()`
-     */
-    func rebindLink(_ link: LinkInterface)
-    
-    /**
-     Establishes the tunnel interface for this session. The interface must be up and running for sending and receiving packets.
-     
-     - Precondition: `tunnel` is an active network interface.
-     - Postcondition: The VPN data channel is open.
-     - Parameter tunnel: The `TunnelInterface` on which to exchange the VPN data traffic.
-     */
+
     func setTunnel(tunnel: TunnelInterface)
     
     /**

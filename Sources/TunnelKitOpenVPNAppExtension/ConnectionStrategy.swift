@@ -86,6 +86,9 @@ class ConnectionStrategy {
 
         log.debug("Exhausted endpoints, try next remote")
         currentRemoteIndex += 1
+        if currentRemoteIndex >= remotes.count {
+            currentRemoteIndex = 0
+        }
         guard let _ = currentRemote else {
             log.debug("Exhausted remotes, giving up")
             return false
@@ -176,10 +179,10 @@ public class ConnectionSocket: GenericSocket {
 
     public private(set) var isShutdown: Bool = false
     public private(set) var isActive: Bool = false
+    private var shouldReconnect = false
 
-    public var delegate: GenericSocketDelegate?
+    public weak var delegate: GenericSocketDelegate?
     private weak var queue: DispatchQueue?
-    public var hasBetterPath: Bool = false
 
     private let impl: NWConnection
     public let transportProtocol: TransportProtocol
@@ -205,9 +208,9 @@ public class ConnectionSocket: GenericSocket {
                     self.isActive = true
                     self.delegate?.socketDidBecomeActive(self)
                 case .failed(let error):
-                    self.delegate?.socket(self, didShutdownWithFailure: true)
+                    self.delegate?.socket(self, didShutdownWithFailure: true, shouldReconnect: false)
                 case .cancelled:
-                    self.delegate?.socket(self, didShutdownWithFailure: false)
+                    self.delegate?.socket(self, didShutdownWithFailure: false, shouldReconnect: self.shouldReconnect)
                 @unknown default:
                     return
             }
@@ -222,8 +225,9 @@ public class ConnectionSocket: GenericSocket {
         impl.start(queue: queue)
     }
 
-    public func shutdown() {
+    public func shutdown(shouldReconnect: Bool) {
         impl.cancel()
+        self.shouldReconnect = shouldReconnect
         isShutdown = true
     }
 }

@@ -54,7 +54,10 @@ class ResolvedRemote: CustomStringConvertible {
     
     func nextEndpoint() -> Bool {
         currentEndpointIndex += 1
-        return currentEndpointIndex < resolvedEndpoints.count
+        if currentEndpointIndex >= resolvedEndpoints.count {
+            currentEndpointIndex = 0
+        }
+        return (currentEndpointIndex < resolvedEndpoints.count)
     }
 
     func resolve(timeout: Int, queue: DispatchQueue, completionHandler: @escaping () -> Void) {

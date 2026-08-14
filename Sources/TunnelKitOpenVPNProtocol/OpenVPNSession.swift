@@ -126,7 +126,7 @@ public class OpenVPNSession: Session {
     
     private var isRenegotiating: Bool
     
-    public private(set) var isPaused = false
+    public private(set) var isPingingPaused = false
     private var isJustUnpaused = false
     
     private var negotiationKey: OpenVPN.SessionKey {
@@ -253,27 +253,6 @@ public class OpenVPNSession: Session {
         self.link = link
         start()
     }
-    
-    public func canRebindLink() -> Bool {
-//        return (pushReply?.peerId != nil)
-
-        // FIXME: floating is currently unreliable
-        return false
-    }
-    
-    public func rebindLink(_ link: LinkInterface) {
-        guard let _ = pushReply?.options.peerId else {
-            log.warning("Session doesn't support link rebinding!")
-            return
-        }
-
-        isStopping = false
-        stopError = nil
-
-        log.info("Rebinding VPN session to a new link")
-        self.link = link
-        loopLink()
-    }
 
     public func setTunnel(tunnel: TunnelInterface) {
         guard (self.tunnel == nil) else {
@@ -324,7 +303,7 @@ public class OpenVPNSession: Session {
     
     // Ruby: cleanup
     public func cleanup() {
-        log.info("Cleaning up...")
+        log.info("Cleaning up session ... (stop error: \(stopError))")
 
         if let observer = tlsObserver {
             NotificationCenter.default.removeObserver(observer)
@@ -359,12 +338,15 @@ public class OpenVPNSession: Session {
     }
 
     public func pause() {
-        self.isPaused = true
+        self.isPingingPaused = true
     }
 
     public func unpause() {
-        self.isPaused = false
+        self.isPingingPaused = false
         self.isJustUnpaused = true
+    }
+
+    public func writeCertificatesToDisk() {
         if let ca = configuration.ca {
             // cache CA locally (mandatory for OpenSSL)
             do {
@@ -594,7 +576,7 @@ public class OpenVPNSession: Session {
         }
 
         // is keep-alive enabled?
-        if let keepAliveInterval = keepAliveInterval, !self.isPaused {
+        if let keepAliveInterval = keepAliveInterval, !self.isPingingPaused {
             if !self.hasWrittenInfoLogAboutPings {
                 log.info("Sending ping every \(keepAliveInterval) seconds")
                 self.hasWrittenInfoLogAboutPings = true
@@ -610,7 +592,7 @@ public class OpenVPNSession: Session {
         }
 
         // schedule even just to check for ping timeout
-        if !self.isPaused {
+        if !self.isPingingPaused {
             scheduleNextPing()
         }
     }
@@ -1367,7 +1349,7 @@ public class OpenVPNSession: Session {
 
     private func deferStop(_ method: StopMethod, _ error: Error?) {
         log.info("Stop method: \(method); Error: \(error?.localizedDescription ?? "None")")
-        log.info("  isStopping=\(isStopping); isPaused=\(isPaused); isJustUnpaused=\(isJustUnpaused)")
+        log.info("  isStopping=\(isStopping); isPaused=\(isPingingPaused); isJustUnpaused=\(isJustUnpaused)")
         guard !isStopping else {
             return
         }

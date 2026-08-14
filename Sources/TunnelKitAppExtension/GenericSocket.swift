@@ -54,7 +54,7 @@ public protocol GenericSocketDelegate: AnyObject {
      
      - Parameter failure: `true` if the shutdown was caused by a failure.
      **/
-    func socket(_ socket: GenericSocket, didShutdownWithFailure failure: Bool)
+    func socket(_ socket: GenericSocket, didShutdownWithFailure failure: Bool, shouldReconnect: Bool)
 
     /**
      The socket has a better path.
@@ -67,10 +67,7 @@ public protocol GenericSocket {
 
     /// The address of the remote endpoint.
     var remoteAddress: String? { get }
-    
-    /// `true` if the socket has a better path.
-    var hasBetterPath: Bool { get }
-    
+
     /// `true` if the socket was shut down.
     var isShutdown: Bool { get }
 
@@ -83,5 +80,5 @@ public protocol GenericSocket {
     /**
      Shuts down the socket
      **/
-    func shutdown()
+    func shutdown(shouldReconnect: Bool)
 }
