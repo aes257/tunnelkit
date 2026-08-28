@@ -457,7 +457,6 @@ extension OpenVPNAdapter: GenericSocketDelegate {
                         switch restartMode {
                             case .noRestart, .restartWhenPathAvailable:
                                 log.info("Restart mode changed. Not reconnecting.")
-                                self.reasserting = false
                             case .restartAfterDelay, .restartImmediately:
                                 log.info("Tunnel is reconnecting...")
                                 self.connectTunnel(session: session)
