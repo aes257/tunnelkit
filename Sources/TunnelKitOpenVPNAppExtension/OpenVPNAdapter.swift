@@ -389,8 +389,12 @@ extension OpenVPNAdapter: GenericSocketDelegate {
         guard let session = session, let producer = socket as? LinkProducer else {
             return
         }
+        self.reasserting = true
+        if case let .starting(completionHandler) = self.state {
+            log.info("socketDidBecomeActive: Calling start completion handler")
+            completionHandler(nil)
+        }
         self.state = .started(socket: socket)
-        self.reasserting = false
         session.setLink(producer.link(xorMask: cfg.configuration.xorMask))
     }
 
