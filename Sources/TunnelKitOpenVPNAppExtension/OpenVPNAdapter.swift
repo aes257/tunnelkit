@@ -70,14 +70,16 @@ private enum RestartMode {
 }
 
 private enum State: CustomStringConvertible {
-    case starting(completionHandler: (Error?) -> Void)
+    case startingSocket(completionHandler: (Error?) -> Void)
+    case startingSession(socket: GenericSocket, completionHandler: (Error?) -> Void)
     case started(socket: GenericSocket)
     case stopping(completionHandler: (() -> Void)?, restartMode: RestartMode)
     case stopped(restartMode: RestartMode)
 
     var description: String {
         switch self {
-            case .starting: return "starting"
+            case .startingSocket: return "starting socket"
+            case .startingSession: return "starting socket"
             case .started: return "started"
             case .stopping(_, restartMode: let restartMode):
                 switch restartMode {
@@ -241,7 +243,7 @@ public class OpenVPNAdapter {
 
         logCurrentSSID()
 
-        self.state = .starting(completionHandler: completionHandler)
+        self.state = .startingSocket(completionHandler: completionHandler)
 
         log.info("Setting up path monitor")
         let pathMonitor = NWPathMonitor()
@@ -267,7 +269,7 @@ public class OpenVPNAdapter {
             return
         }
         switch self.state {
-            case .starting(let completionHandler):
+            case .startingSocket(let completionHandler):
                 if path.status == .satisfied {
                     self.isSatifiablePathFoundAfterStartingTunnel = true
                     self.connectTunnel(session: session)
@@ -375,7 +377,9 @@ extension OpenVPNAdapter: GenericSocketDelegate {
     public func socketDidTimeout(_ socket: GenericSocket) {
         log.info("socketDidTimeout (state=\(self.state))")
         switch self.state {
-            case .starting(let completionHandler):
+            case .startingSocket(let completionHandler):
+                completionHandler(OpenVPNAdapterError.socketError)
+            case .startingSession(_, let completionHandler):
                 completionHandler(OpenVPNAdapterError.socketError)
             case .stopped(let restartMode):
                 let shouldReconnect = (restartMode == .noRestart || restartMode == .restartWhenPathAvailable)
@@ -389,13 +393,10 @@ extension OpenVPNAdapter: GenericSocketDelegate {
         guard let session = session, let producer = socket as? LinkProducer else {
             return
         }
-        self.reasserting = true
-        if case let .starting(completionHandler) = self.state {
-            log.info("socketDidBecomeActive: Calling start completion handler")
-            completionHandler(nil)
+        if case .startingSocket(let completionHandler) = self.state {
+            self.state = .startingSession(socket: socket, completionHandler: completionHandler)
+            session.setLink(producer.link(xorMask: cfg.configuration.xorMask))
         }
-        self.state = .started(socket: socket)
-        session.setLink(producer.link(xorMask: cfg.configuration.xorMask))
     }
 
     public func socket(_ socket: GenericSocket, didShutdownWithFailure failure: Bool, shouldReconnect: Bool) {
@@ -407,7 +408,10 @@ extension OpenVPNAdapter: GenericSocketDelegate {
         var shouldScheduleRestart = false
         var shouldDelayRestart = true
         switch self.state {
-            case .starting(let completionHandler):
+            case .startingSocket(let completionHandler):
+                session.cleanup()
+                completionHandler(OpenVPNAdapterError.noNetworkConnectivity)
+            case .startingSession(_, let completionHandler):
                 session.cleanup()
                 completionHandler(OpenVPNAdapterError.noNetworkConnectivity)
             case .started(let socket):
@@ -452,10 +456,10 @@ extension OpenVPNAdapter: GenericSocketDelegate {
         }
 
         if shouldScheduleRestart {
-            self.reasserting = true
             strategy.tryNextEndpoint()
             if shouldDelayRestart {
                 log.info("socketDidShutdownWithFailure: Disconnection is recoverable, tunnel will reconnect in \(reconnectionDelay) milliseconds...")
+                self.reasserting = true
                 tunnelQueue.schedule(after: .milliseconds(reconnectionDelay)) {
                     if case let .stopped(restartMode) = self.state {
                         switch restartMode {
@@ -463,6 +467,8 @@ extension OpenVPNAdapter: GenericSocketDelegate {
                                 log.info("Restart mode changed. Not reconnecting.")
                             case .restartAfterDelay, .restartImmediately:
                                 log.info("Tunnel is reconnecting...")
+                                self.reasserting = true
+                                self.state = .startingSocket(completionHandler: { _ in self.reasserting = false })
                                 self.connectTunnel(session: session)
                         }
                     }
@@ -473,6 +479,8 @@ extension OpenVPNAdapter: GenericSocketDelegate {
                         case .restartImmediately, .restartAfterDelay:
                             log.info("socketDidShutdownWithFailure: Restarting immediately")
                             log.info("Tunnel is reconnecting...")
+                            self.reasserting = true
+                            self.state = .startingSocket(completionHandler: { _ in self.reasserting = false })
                             self.connectTunnel(session: session)
                         case .noRestart, .restartWhenPathAvailable:
                             break
@@ -551,8 +559,6 @@ extension OpenVPNAdapter: OpenVPNSessionDelegate {
 
             // FIXME: XPC queue
 
-            self.reasserting = false
-
             if let error = error {
                 log.error("Failed to configure tunnel: \(error)")
                 return
@@ -567,6 +573,11 @@ extension OpenVPNAdapter: OpenVPNSessionDelegate {
 
             session.setTunnel(tunnel: NETunnelInterface(impl: packetTunnelProvider.packetFlow))
 
+            if case .startingSession(let socket, let completionHandler) = self.state {
+                self.state = .started(socket: socket)
+                log.info("sessionDidStart: Calling start completion handler")
+                completionHandler(nil)
+            }
         }
     }
 
