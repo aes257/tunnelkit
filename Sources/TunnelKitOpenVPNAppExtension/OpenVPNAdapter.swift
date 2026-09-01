@@ -79,7 +79,7 @@ private enum State: CustomStringConvertible {
     var description: String {
         switch self {
             case .startingSocket: return "starting socket"
-            case .startingSession: return "starting socket"
+            case .startingSession: return "starting session"
             case .started: return "started"
             case .stopping(_, restartMode: let restartMode):
                 switch restartMode {
