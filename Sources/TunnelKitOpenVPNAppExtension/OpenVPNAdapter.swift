@@ -470,16 +470,28 @@ extension OpenVPNAdapter: GenericSocketDelegate {
                 log.info("socketDidShutdownWithFailure: Disconnection is recoverable, tunnel will reconnect in \(reconnectionDelay) milliseconds...")
                 self.reasserting = true
                 tunnelQueue.schedule(after: .milliseconds(reconnectionDelay)) {
+                    log.info("socketDidShutdownWithFailure: 1000 milliseconds are over. state=\(self.state)")
                     if case let .stopped(restartMode) = self.state {
                         switch restartMode {
                             case .noRestart, .restartWhenPathAvailable:
                                 log.info("Restart mode changed. Not reconnecting.")
+                                self.reasserting = false
                             case .restartAfterDelay, .restartImmediately:
                                 log.info("Tunnel is reconnecting...")
                                 self.reasserting = true
-                                self.state = .startingSocket(completionHandler: { _ in self.reasserting = false })
+                                self.state = .startingSocket(completionHandler: { [weak self] error in
+                                    self?.reasserting = false
+                                    if let error = error {
+                                        log.error("Error reconnecting: \(error)")
+                                        self?.state = .stopped(restartMode: .restartWhenPathAvailable)
+                                    } else {
+                                        log.error("Reconnected successfully")
+                                    }
+                                })
                                 self.connectTunnel(session: session)
                         }
+                    } else {
+                        self.reasserting = false
                     }
                 }
             } else {
@@ -489,7 +501,15 @@ extension OpenVPNAdapter: GenericSocketDelegate {
                             log.info("socketDidShutdownWithFailure: Restarting immediately")
                             log.info("Tunnel is reconnecting...")
                             self.reasserting = true
-                            self.state = .startingSocket(completionHandler: { _ in self.reasserting = false })
+                            self.state = .startingSocket(completionHandler: { [weak self] error in
+                                self?.reasserting = false
+                                if let error = error {
+                                    log.error("Error reconnecting: \(error)")
+                                    self?.state = .stopped(restartMode: .restartWhenPathAvailable)
+                                } else {
+                                    log.error("Reconnected successfully")
+                                }
+                            })
                             self.connectTunnel(session: session)
                         case .noRestart, .restartWhenPathAvailable:
                             break
