@@ -276,7 +276,7 @@ public class OpenVPNAdapter {
                 }
             case .started(let socket):
                 if path.status != .satisfied {
-                    log.info("Connectivity not available, pausing backend.")
+                    log.info("handlePathUpdate: Connectivity not available, pausing backend.")
                     session.sendExitNotificationIfApplicable(completion: nil)
                     session.pause()
                     self.state = .stopping(completionHandler: nil, restartMode: .restartWhenPathAvailable)
@@ -286,8 +286,16 @@ public class OpenVPNAdapter {
                 break
             case .stopped(let restartMode):
                 if restartMode == .restartWhenPathAvailable && path.status == .satisfied {
-                    log.info("Connectivity is available, resuming backend.")
+                    log.info("handlePathUpdate: Connectivity is available, resuming backend.")
                     session.unpause()
+                    self.state = .startingSocket(completionHandler: { [weak self] error in
+                        if let error = error {
+                            log.error("handlePathUpdate: Error resuming backend: \(error)")
+                            self?.state = .stopped(restartMode: .restartWhenPathAvailable)
+                        } else {
+                            log.error("handlePathUpdate: Resumed backend successfully")
+                        }
+                    })
                     self.connectTunnel(session: session)
                 }
             default:
@@ -390,6 +398,7 @@ extension OpenVPNAdapter: GenericSocketDelegate {
     }
 
     public func socketDidBecomeActive(_ socket: GenericSocket) {
+        log.info("socketDidBecomeActive (state=\(self.state))")
         guard let session = session, let producer = socket as? LinkProducer else {
             return
         }
