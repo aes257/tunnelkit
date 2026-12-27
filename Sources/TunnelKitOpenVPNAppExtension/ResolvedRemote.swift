@@ -52,12 +52,18 @@ class ResolvedRemote: CustomStringConvertible {
         currentEndpointIndex = 0
     }
     
+    /// Moves on to the next resolved endpoint of this remote.
+    ///
+    /// - Returns: `false` if all the resolved endpoints were used, in which
+    ///   case this remote starts over with its first endpoint and the caller
+    ///   should move on to the next remote.
     func nextEndpoint() -> Bool {
         currentEndpointIndex += 1
         if currentEndpointIndex >= resolvedEndpoints.count {
             currentEndpointIndex = 0
+            return false
         }
-        return (currentEndpointIndex < resolvedEndpoints.count)
+        return true
     }
 
     func resolve(timeout: Int, queue: DispatchQueue, completionHandler: @escaping () -> Void) {

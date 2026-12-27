@@ -137,6 +137,23 @@ class AppExtensionTests: XCTestCase {
         }
     }
 
+    // A remote whose resolved endpoints were all tried must report that,
+    // so that the connection strategy moves on to the next remote (which is
+    // how a UDP remote falls back to a TCP remote and vice versa).
+    func testEndpointRotationReportsExhaustedRemote() {
+        let remote = ResolvedRemote(.init("127.0.0.1", .init(.udp, 1194)))
+        let expectation = self.expectation(description: "resolved")
+        remote.resolve(timeout: 3000, queue: .main) {
+            expectation.fulfill()
+        }
+        waitForExpectations(timeout: 5)
+
+        XCTAssertTrue(remote.isResolved)
+        XCTAssertEqual(remote.resolvedEndpoints.count, 1)
+        XCTAssertFalse(remote.nextEndpoint())
+        XCTAssertEqual(remote.currentEndpoint?.address, "127.0.0.1")
+    }
+
     func testEndpointCycling() {
         CoreConfiguration.masksPrivateData = false
 

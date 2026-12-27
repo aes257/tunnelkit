@@ -129,6 +129,8 @@ public class OpenVPNAdapter {
 
     /// The number of milliseconds after which a reconnection attempt is issued.
     public var reconnectionDelay = 1000
+    /// The maximum number of milliseconds between two reconnection attempts.
+    public var maxReconnectionDelay = 30000
 
     /// The number of milliseconds between data count updates. Set to 0 to disable updates (default).
     public var dataCountInterval = 0
@@ -179,6 +181,12 @@ public class OpenVPNAdapter {
     private var socket: GenericSocket?
 
     private var shouldReconnect = false
+    /// The number of consecutive failed reconnection attempts.
+    private var reconnectionAttempt = 0
+
+    /// Identifies the current connection attempt, so that timers and
+    /// callbacks that belong to an earlier attempt can be told apart.
+    private var connectionAttemptID = 0
 
     private var reasserting: Bool  = false {
         didSet {
@@ -269,8 +277,11 @@ public class OpenVPNAdapter {
             return
         }
         switch self.state {
-            case .startingSocket(let completionHandler):
-                if path.status == .satisfied {
+            case .startingSocket:
+                // Only the initial connection is waiting for a path here.
+                // Reconnections create their socket right away, and path
+                // updates must not restart an attempt that is in progress.
+                if path.status == .satisfied && !self.isSatifiablePathFoundAfterStartingTunnel {
                     self.isSatifiablePathFoundAfterStartingTunnel = true
                     self.connectTunnel(session: session)
                 }
@@ -288,15 +299,11 @@ public class OpenVPNAdapter {
                 if restartMode == .restartWhenPathAvailable && path.status == .satisfied {
                     log.info("handlePathUpdate: Connectivity is available, resuming backend.")
                     session.unpause()
-                    self.state = .startingSocket(completionHandler: { [weak self] error in
-                        if let error = error {
-                            log.error("handlePathUpdate: Error resuming backend: \(error)")
-                            self?.state = .stopped(restartMode: .restartWhenPathAvailable)
-                        } else {
-                            log.error("handlePathUpdate: Resumed backend successfully")
-                        }
-                    })
-                    self.connectTunnel(session: session)
+                    self.reconnectionAttempt = 0
+                    self.startReconnecting(session: session)
+                } else if restartMode == .restartAfterDelay && path.status != .satisfied {
+                    log.info("handlePathUpdate: Connectivity not available, will reconnect when a network path is available.")
+                    self.state = .stopped(restartMode: .restartWhenPathAvailable)
                 }
             default:
                 break
@@ -314,10 +321,15 @@ public class OpenVPNAdapter {
         }
         self.tunnelQueue.async {
             switch self.state {
-                case .started(let socket):
+                case .started:
                     self.state = .stopping(completionHandler: completionHandler, restartMode: .noRestart)
                     session.shutdown(error: nil)
                 default:
+                    // Make sure that no connection attempt, scheduled or
+                    // in progress, brings the tunnel back up after this
+                    self.connectionAttemptID += 1
+                    self.discardSocket()
+                    self.state = .stopped(restartMode: .noRestart)
                     self.flushLog()
                     completionHandler()
             }
@@ -348,18 +360,35 @@ private extension OpenVPNAdapter {
             return
         }
 
+        let attemptID = self.connectionAttemptID
         session.writeCertificatesToDisk()
-        strategy.createSocket(from: packetTunnelProvider, timeout: dnsTimeout, queue: tunnelQueue) {
-            switch $0 {
-            case .success(let socket):
-                self.socket = socket
-                self.socket?.delegate = self
-                socket.start(queue: self.tunnelQueue, activeTimeout: self.socketTimeout)
+        strategy.createSocket(from: packetTunnelProvider, timeout: dnsTimeout, queue: tunnelQueue) { result in
+            self.tunnelQueue.async {
+                // The attempt could have been failed or superseded while
+                // the endpoint was being resolved
+                guard attemptID == self.connectionAttemptID, case .startingSocket = self.state else {
+                    log.info("Connection attempt is not applicable anymore (state=\(self.state))")
+                    if case .success(let socket) = result {
+                        socket.shutdown(shouldReconnect: false)
+                    }
+                    return
+                }
+                switch result {
+                case .success(let socket):
+                    self.discardSocket()
+                    self.socket = socket
+                    self.socket?.delegate = self
+                    socket.start(queue: self.tunnelQueue, activeTimeout: self.socketTimeout)
 
-            case .failure(let error):
-                self.tunnelQueue.async {
+                case .failure(let error):
+                    log.error("Unable to create socket: \(error)")
                     self.strategy.tryNextEndpoint()
-                    self.connectTunnel(session: session)
+                    self.tunnelQueue.schedule(after: .milliseconds(self.reconnectionDelay)) {
+                        guard attemptID == self.connectionAttemptID, case .startingSocket = self.state else {
+                            return
+                        }
+                        self.connectTunnel(session: session)
+                    }
                 }
             }
         }
@@ -384,21 +413,20 @@ extension OpenVPNAdapter: GenericSocketDelegate {
 
     public func socketDidTimeout(_ socket: GenericSocket) {
         log.info("socketDidTimeout (state=\(self.state))")
-        switch self.state {
-            case .startingSocket(let completionHandler):
-                completionHandler(OpenVPNAdapterError.socketError)
-            case .startingSession(_, let completionHandler):
-                completionHandler(OpenVPNAdapterError.socketError)
-            case .stopped(let restartMode):
-                let shouldReconnect = (restartMode == .noRestart || restartMode == .restartWhenPathAvailable)
-                socket.shutdown(shouldReconnect: shouldReconnect)
-            case .started, .stopping:
-                break
+        guard isCurrent(socket) else {
+            log.info("socketDidTimeout: Ignoring stale socket")
+            return
         }
+        failConnectionAttempt(with: OpenVPNAdapterError.socketError)
     }
 
     public func socketDidBecomeActive(_ socket: GenericSocket) {
         log.info("socketDidBecomeActive (state=\(self.state))")
+        guard isCurrent(socket) else {
+            log.info("socketDidBecomeActive: Shutting down stale socket")
+            socket.shutdown(shouldReconnect: false)
+            return
+        }
         guard let session = session, let producer = socket as? LinkProducer else {
             return
         }
@@ -414,16 +442,20 @@ extension OpenVPNAdapter: GenericSocketDelegate {
             log.error("\(#function): session is nil")
             return
         }
+        guard isCurrent(socket) else {
+            log.info("socketDidShutdown: Ignoring stale socket")
+            return
+        }
         var shouldScheduleRestart = false
         var shouldDelayRestart = true
         switch self.state {
-            case .startingSocket(let completionHandler):
-                session.cleanup()
-                completionHandler(OpenVPNAdapterError.noNetworkConnectivity)
-            case .startingSession(_, let completionHandler):
-                session.cleanup()
-                completionHandler(OpenVPNAdapterError.noNetworkConnectivity)
-            case .started(let socket):
+            case .startingSocket, .startingSession:
+                // Releases the socket, cleans up the session and reports
+                // the failure to whoever started this connection attempt
+                failConnectionAttempt(with: OpenVPNAdapterError.noNetworkConnectivity)
+                return
+            case .started:
+                discardSocket()
                 session.cleanup()
                 if self.pathMonitor?.currentPath.status == .satisfied {
                     shouldScheduleRestart = true
@@ -432,6 +464,7 @@ extension OpenVPNAdapter: GenericSocketDelegate {
                     self.state = .stopped(restartMode: .restartWhenPathAvailable)
                 }
             case .stopping(let completionHandler, let restartMode):
+                discardSocket()
                 session.cleanup()
                 completionHandler?()
                 if restartMode == .noRestart && !shouldReconnect {
@@ -444,77 +477,34 @@ extension OpenVPNAdapter: GenericSocketDelegate {
                     if self.pathMonitor?.currentPath.status == .satisfied {
                         shouldScheduleRestart = true
                         shouldDelayRestart = (restartMode != .restartImmediately)
-                        self.state = .stopped(restartMode: restartMode)
+                        if restartMode == .restartWhenPathAvailable {
+                            // The path became available again while the socket
+                            // was shutting down. That path update was ignored
+                            // (we were stopping), so we have to restart here.
+                            session.unpause()
+                            self.state = .stopped(restartMode: .restartAfterDelay)
+                        } else {
+                            self.state = .stopped(restartMode: restartMode)
+                        }
                     } else {
                         self.state = .stopped(restartMode: .restartWhenPathAvailable)
                     }
                 }
-            case .stopped(let restartMode):
-                if restartMode == .noRestart && !shouldReconnect {
-                    // Nothing to do
-                } else {
-                    // Should reconnect
-                    if self.pathMonitor?.currentPath.status == .satisfied {
-                        shouldScheduleRestart = true
-                        shouldDelayRestart = (restartMode != .restartImmediately)
-                        self.state = .stopped(restartMode: restartMode)
-                    } else {
-                        self.state = .stopped(restartMode: .restartWhenPathAvailable)
-                    }
-                }
+            case .stopped:
+                // The current socket is released whenever we enter the
+                // stopped state, so there is nothing left to do here
+                discardSocket()
         }
 
         if shouldScheduleRestart {
-            strategy.tryNextEndpoint()
+            self.reconnectionAttempt = 0
             if shouldDelayRestart {
                 log.info("socketDidShutdownWithFailure: Disconnection is recoverable, tunnel will reconnect in \(reconnectionDelay) milliseconds...")
                 self.reasserting = true
-                tunnelQueue.schedule(after: .milliseconds(reconnectionDelay)) {
-                    log.info("socketDidShutdownWithFailure: 1000 milliseconds are over. state=\(self.state)")
-                    if case let .stopped(restartMode) = self.state {
-                        switch restartMode {
-                            case .noRestart, .restartWhenPathAvailable:
-                                log.info("Restart mode changed. Not reconnecting.")
-                                self.reasserting = false
-                            case .restartAfterDelay, .restartImmediately:
-                                log.info("Tunnel is reconnecting...")
-                                self.reasserting = true
-                                self.state = .startingSocket(completionHandler: { [weak self] error in
-                                    self?.reasserting = false
-                                    if let error = error {
-                                        log.error("Error reconnecting: \(error)")
-                                        self?.state = .stopped(restartMode: .restartWhenPathAvailable)
-                                    } else {
-                                        log.error("Reconnected successfully")
-                                    }
-                                })
-                                self.connectTunnel(session: session)
-                        }
-                    } else {
-                        self.reasserting = false
-                    }
-                }
+                scheduleReconnection(session: session, afterMilliseconds: reconnectionDelay)
             } else {
-                if case let .stopped(restartMode) = self.state {
-                    switch restartMode {
-                        case .restartImmediately, .restartAfterDelay:
-                            log.info("socketDidShutdownWithFailure: Restarting immediately")
-                            log.info("Tunnel is reconnecting...")
-                            self.reasserting = true
-                            self.state = .startingSocket(completionHandler: { [weak self] error in
-                                self?.reasserting = false
-                                if let error = error {
-                                    log.error("Error reconnecting: \(error)")
-                                    self?.state = .stopped(restartMode: .restartWhenPathAvailable)
-                                } else {
-                                    log.error("Reconnected successfully")
-                                }
-                            })
-                            self.connectTunnel(session: session)
-                        case .noRestart, .restartWhenPathAvailable:
-                            break
-                    }
-                }
+                log.info("socketDidShutdownWithFailure: Restarting immediately")
+                startReconnecting(session: session)
             }
         }
     }
@@ -524,7 +514,10 @@ extension OpenVPNAdapter: GenericSocketDelegate {
             log.error("\(#function): session is nil")
             return
         }
-        if case .started(let socket) = self.state {
+        guard isCurrent(socket) else {
+            return
+        }
+        if case .started = self.state {
             if let pathMonitor = self.pathMonitor {
                 log.info("Socket has better path. Path status: \(pathMonitor.currentPath.status). Interfaces: \(pathMonitor.currentPath.availableInterfaces)")
                 if pathMonitor.currentPath.status == .satisfied {
@@ -533,6 +526,114 @@ extension OpenVPNAdapter: GenericSocketDelegate {
                     session.reconnect(error: OpenVPNProviderError.networkChanged)
                 }
             }
+        }
+    }
+}
+
+private extension OpenVPNAdapter {
+
+    // MARK: Reconnection (tunnel queue)
+
+    /// Whether the socket is the one used by the current connection attempt
+    /// or session. Sockets of earlier attempts are detached from the adapter,
+    /// but an event that was already queued can still reach us.
+    func isCurrent(_ socket: GenericSocket) -> Bool {
+        guard let currentSocket = self.socket else {
+            return false
+        }
+        return (socket as AnyObject) === (currentSocket as AnyObject)
+    }
+
+    /// Detaches the current socket from the adapter and shuts it down, so
+    /// that it neither stays open nor delivers events later on.
+    func discardSocket() {
+        guard var socket = self.socket else {
+            return
+        }
+        self.socket = nil
+        socket.delegate = nil
+        if !socket.isShutdown {
+            socket.shutdown(shouldReconnect: false)
+        }
+    }
+
+    /// Fails the connection attempt in progress, if any.
+    ///
+    /// Releases the socket and resets the session before calling the
+    /// completion handler of the attempt. For the initial connection that is
+    /// the completion handler of `start()`; for a reconnection it schedules
+    /// the next attempt.
+    func failConnectionAttempt(with error: Error) {
+        let completionHandler: (Error?) -> Void
+        switch self.state {
+            case .startingSocket(let handler):
+                completionHandler = handler
+            case .startingSession(_, let handler):
+                completionHandler = handler
+            case .started, .stopping, .stopped:
+                return
+        }
+        discardSocket()
+        session?.cleanup()
+        self.state = .stopped(restartMode: .noRestart)
+        completionHandler(error)
+    }
+
+    /// Starts an attempt to re-establish the session with the current endpoint.
+    func startReconnecting(session: OpenVPNSession) {
+        log.info("Tunnel is reconnecting (attempt \(reconnectionAttempt + 1))...")
+        self.connectionAttemptID += 1
+        self.reasserting = true
+        self.state = .startingSocket(completionHandler: { [weak self] error in
+            guard let self = self else {
+                return
+            }
+            if let error = error {
+                log.error("Error reconnecting: \(error)")
+                self.retryReconnection(session: session)
+            } else {
+                log.info("Reconnected successfully")
+                self.reconnectionAttempt = 0
+                self.reasserting = false
+            }
+        })
+        self.connectTunnel(session: session)
+    }
+
+    /// Called when a reconnection attempt failed. Moves on to the next
+    /// endpoint (which could use another transport protocol) and tries
+    /// again after a delay that grows with every failed attempt.
+    func retryReconnection(session: OpenVPNSession) {
+        self.reconnectionAttempt += 1
+        strategy.tryNextEndpoint()
+        guard self.pathMonitor?.currentPath.status == .satisfied else {
+            log.info("No connectivity. Tunnel will reconnect when a network path is available.")
+            self.state = .stopped(restartMode: .restartWhenPathAvailable)
+            return
+        }
+        let exponent = min(self.reconnectionAttempt - 1, 16)
+        let delay = min(reconnectionDelay << exponent, max(maxReconnectionDelay, reconnectionDelay))
+        log.info("Reconnection attempt \(reconnectionAttempt) failed. Tunnel will try again in \(delay) milliseconds...")
+        self.state = .stopped(restartMode: .restartAfterDelay)
+        scheduleReconnection(session: session, afterMilliseconds: delay)
+    }
+
+    /// Schedules a reconnection attempt. The attempt is dropped if the
+    /// adapter is not waiting for exactly this attempt once the delay is over.
+    func scheduleReconnection(session: OpenVPNSession, afterMilliseconds delay: Int) {
+        self.connectionAttemptID += 1
+        let attemptID = self.connectionAttemptID
+        tunnelQueue.schedule(after: .milliseconds(delay)) { [weak self] in
+            guard let self = self else {
+                return
+            }
+            guard attemptID == self.connectionAttemptID,
+                  case .stopped(let restartMode) = self.state,
+                  restartMode == .restartAfterDelay || restartMode == .restartImmediately else {
+                log.info("Scheduled reconnection is not applicable anymore (state=\(self.state))")
+                return
+            }
+            self.startReconnecting(session: session)
         }
     }
 }
@@ -590,6 +691,9 @@ extension OpenVPNAdapter: OpenVPNSessionDelegate {
 
             if let error = error {
                 log.error("Failed to configure tunnel: \(error)")
+                self.tunnelQueue.async {
+                    self.failConnectionAttempt(with: error)
+                }
                 return
             }
 
